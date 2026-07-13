@@ -1,0 +1,83 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: queue
+      POSTGRES_PASSWORD: queue
+      POSTGRES_DB: queue
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U queue"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build: ./backend
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+
+  worker:
+    build: ./backend
+    env_file: .env
+    command: celery -A app.queue.celery_app.celery_app worker --loglevel=INFO --concurrency=4 --hostname=worker@%h
+    depends_on:
+      - backend
+      - redis
+      - postgres
+
+  beat:
+    build: ./backend
+    env_file: .env
+    command: celery -A app.queue.celery_app.celery_app beat --loglevel=INFO
+    depends_on:
+      - backend
+      - redis
+      - postgres
+
+  flower:
+    build: ./backend
+    env_file: .env
+    command: celery -A app.queue.celery_app.celery_app flower --port=5555
+    depends_on:
+      - redis
+      - worker
+    ports:
+      - "5555:5555"
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      - backend
+
+  nginx:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "8080:80"
+    depends_on:
+      - frontend
+      - backend
+
+volumes:
+  postgres-data:
+  redis-data:
